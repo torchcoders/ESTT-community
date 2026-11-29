@@ -194,19 +194,11 @@ export default function AdminFastContribute() {
                 const resourceId = newResourceRef.key;
                 await set(newResourceRef, contributionData);
 
-                // 3. Keywords & Module Mappings for ALL linked fields/modules
+                // 3. Module mappings for all linked fields/modules
                 const allLinks = contributionData.fields || [];
                 for (const link of allLinks) {
                     if (!link.fieldId || !link.moduleId) continue;
 
-                    // Index by Field for Search
-                    const keywordRef = ref(db, `metadata/keywords/${link.fieldId}/${resourceId}`);
-                    await set(keywordRef, {
-                        title: resource.title,
-                        resourceId: resourceId
-                    });
-
-                    // Index by Module for Browse
                     const moduleMappingRef = ref(db, `module_resources/${link.moduleId}/${resourceId}`);
                     await set(moduleMappingRef, true);
                 }
