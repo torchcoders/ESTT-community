@@ -142,12 +142,6 @@ export default function ContributeDrivePage() {
 
                 const moduleMappingRef = ref(db, `module_resources/${link.moduleId}/${resourceId}`);
                 await set(moduleMappingRef, true);
-
-                const keywordRef = ref(db, `metadata/keywords/${link.fieldId}/${resourceId}`);
-                await set(keywordRef, {
-                    title: formData.title,
-                    resourceId: resourceId
-                });
             }
 
             if (user) {

@@ -137,20 +137,12 @@ export default function ContributePage() {
 
             await set(newResourceRef, updatedContributionData);
 
-            // 2. Link in module_resources mapping for ALL linked fields/modules
+            // 2. Link in module_resources mapping for all linked fields/modules
             for (const link of finalFields) {
                 if (!link.fieldId || !link.moduleId) continue;
 
-                // Index by Module for Browse
                 const moduleMappingRef = ref(db, `module_resources/${link.moduleId}/${resourceId}`);
                 await set(moduleMappingRef, true);
-
-                // Index by Field for Search
-                const keywordRef = ref(db, `metadata/keywords/${link.fieldId}/${resourceId}`);
-                await set(keywordRef, {
-                    title: formData.title,
-                    resourceId: resourceId
-                });
             }
 
             if (user) {

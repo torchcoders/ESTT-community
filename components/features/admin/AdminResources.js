@@ -374,11 +374,6 @@ export default function AdminResources({ resources }) {
             }
 
 
-            // Cleanup Keywords
-            if (resource.field) {
-                const keywordPath = `metadata/keywords/${resource.field}/${resource.id}`;
-                await remove(ref(db, keywordPath));
-            }
             // Log the action
             logModeratorAction(user?.uid, 'deletion', {
                 resourceId: resource.id,
@@ -472,12 +467,6 @@ export default function AdminResources({ resources }) {
                 }
             }
 
-            // Sync with keywords if field exists
-            if (itemToEdit.field) {
-                const keywordPath = `metadata/keywords/${itemToEdit.field}/${itemToEdit.id}`;
-                await update(ref(db, keywordPath), { title: editData.title });
-            }
-
             // Sync with user profile if authorId exists
             if (itemToEdit.authorId) {
                 const profileContribPath = `users/${itemToEdit.authorId}/contributions/${itemToEdit.id}`;
@@ -529,15 +518,10 @@ export default function AdminResources({ resources }) {
             // 1. Update the resource itself with the new fields structure
             await update(ref(db, path), { fields: selectedFields });
 
-            // 2. Update keywords and module mappings for ALL linked fields
+            // Update module mappings for all linked fields.
             for (const link of selectedFields) {
                 if (!link.fieldId || !link.moduleId) continue;
 
-                // Index by Field for Search
-                const keywordRef = ref(db, `metadata/keywords/${link.fieldId}/${itemToLink.id}`);
-                await update(keywordRef, { title: itemToLink.title, resourceId: itemToLink.id });
-
-                // Index by Module for Browse
                 const moduleMappingRef = ref(db, `module_resources/${link.moduleId}/${itemToLink.id}`);
                 await set(moduleMappingRef, true);
             }

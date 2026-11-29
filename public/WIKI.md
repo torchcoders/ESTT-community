@@ -330,7 +330,6 @@ A comprehensive library of academic materials organized by:
 
 - `/resources/{resourceId}` - Resource documents
 - `/module_resources/{moduleId}/{resourceId}` - Module mappings (fast filtering)
-- `/metadata/keywords/{fieldId}/{resourceId}` - Search index
 - `/userFavorites/{userId}/{resourceId}` - User saved resources
 - `/resourceViews/{resourceId}/views` - View tracking
 
@@ -762,23 +761,12 @@ User can search across:
 1. User navigates `/search`
 2. (Optional) Selects Field of Study
 3. Types search query
-4. Results display in categories:
-   - Modules matching query
-   - Resources matching query
-   - Opportunities/Ads (randomized)
+4. Resources are searched directly from the Realtime Database and displayed by filière, with the user's filière first. If there are no matches, an AI spelling suggestion may be offered, with cached and rate-limited requests.
 5. Click result → navigates to detail
-
-#### Search Index
-
-- **Module Search**: Static data (fast)
-- **Resource Search**: Firebase keywords index
-  - Path: `/metadata/keywords/{fieldId}/{resourceId}`
-  - Stores: `{ title, resourceId }`
-  - Enables: Fast field-scoped search
 
 #### Database Paths
 
-- `/metadata/keywords/{fieldId}` - Searchable resources per field
+- `/resources/{resourceId}` - Live resource records used by search
 
 ---
 

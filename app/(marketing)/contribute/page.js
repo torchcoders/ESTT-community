@@ -295,13 +295,7 @@ export default function ContributePage() {
 
             const writePromises = finalFields
                 .filter(link => link.fieldId && link.moduleId)
-                .flatMap(link => [
-                    set(ref(db, `module_resources/${link.moduleId}/${resourceId}`), true),
-                    set(ref(db, `metadata/keywords/${link.fieldId}/${resourceId}`), {
-                        title: formData.title,
-                        resourceId: resourceId
-                    })
-                ]);
+                .map(link => set(ref(db, `module_resources/${link.moduleId}/${resourceId}`), true));
 
             if (user) {
                 writePromises.push(
