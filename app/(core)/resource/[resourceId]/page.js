@@ -10,12 +10,13 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
-import { Loader2, FileText, Link as LinkIcon, Download, ExternalLink, User, Share2, MessageCircle, Send, X, Flag, AlertTriangle, Star, Eye, Globe, ListPlus, ChevronDown, Maximize2 } from 'lucide-react';
+import { Loader2, FileText, Link as LinkIcon, Download, ExternalLink, User, Share2, MessageCircle, Send, X, Flag, AlertTriangle, Star, Eye, Globe, ListPlus, ChevronDown, Maximize2, Copy } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import ResourceCard from '@/components/features/resources/ResourceCard';
 import Link from 'next/link';
+import Image from 'next/image';
 
 const MODULE_NAMES_BY_ID = Object.values(staticDb.modules)
     .flat()
@@ -730,6 +731,59 @@ export default function ResourcePage() {
                 : `https://docs.google.com/gview?url=${encodeURIComponent(downloadUrl)}&embedded=true`)
             : (previewAvailable === false ? null : workspacePreviewUrl));
 
+    const getDirectDownloadUrl = () => {
+        const url = isGoogleHostedFile(downloadUrl) ? getDownloadUrl(downloadUrl) : downloadUrl;
+        return new URL(url, window.location.origin).toString();
+    };
+
+    const getAIResourceUrl = () => {
+        if (resource.type === 'video' || resource.type === 'link') return downloadUrl;
+        return new URL(
+            `/api/ai/resources/${encodeURIComponent(resourceId)}`,
+            window.location.origin
+        ).toString();
+    };
+
+    const handleOpenInChatGPT = () => {
+        const aiResourceUrl = getAIResourceUrl();
+        const resourceDetails = [
+            resource.title && `Titre : ${resource.title}`,
+            resource.description && `Description : ${resource.description}`,
+        ].filter(Boolean);
+        const prompt = [
+            'Essaie d’ouvrir le lien, puis de télécharger et lire cette ressource. Si tu y parviens, confirme simplement que tu l’as lue et attends mon prochain prompt. N’invente pas son contenu.',
+            ...resourceDetails,
+            `Lien direct vers le fichier : ${aiResourceUrl}`,
+            'Si tu ne peux pas accéder au fichier ou le lire depuis ce lien, indique-le clairement et affiche le lien exact dans un bloc de code pour que je puisse le copier. Demande-moi de copier le lien dans la barre d’adresse de mon navigateur, d’appuyer sur Entrée, de télécharger le fichier puis de le joindre dans cette conversation.',
+        ].join('\n\n');
+        window.open(`https://chatgpt.com/?q=${encodeURIComponent(prompt)}`, '_blank');
+    };
+
+    const handleCopyDownloadLink = async () => {
+        const directDownloadUrl = getDirectDownloadUrl();
+        try {
+            await navigator.clipboard.writeText(directDownloadUrl);
+            showSuccess('Lien de téléchargement copié dans le presse-papiers !');
+        } catch (error) {
+            console.error('Failed to copy download link:', error);
+            const textArea = document.createElement('textarea');
+            textArea.value = directDownloadUrl;
+            document.body.appendChild(textArea);
+            textArea.select();
+            try {
+                if (!document.execCommand('copy')) {
+                    throw new Error('Copy command was unsuccessful');
+                }
+                showSuccess('Lien de téléchargement copié dans le presse-papiers !');
+            } catch (fallbackError) {
+                console.error('Fallback copy failed:', fallbackError);
+                showError('Impossible de copier le lien de téléchargement.');
+            } finally {
+                document.body.removeChild(textArea);
+            }
+        }
+    };
+
     const handleDownload = async (e) => {
         e.preventDefault();
         const url = isGoogleHostedFile(downloadUrl) ? getDownloadUrl(downloadUrl) : downloadUrl;
@@ -796,6 +850,19 @@ export default function ResourcePage() {
                                 </span>
                             </Button>
                         )}
+
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={handleCopyDownloadLink}
+                            disabled={!downloadUrl}
+                            title="Copier le lien"
+                            aria-label="Copier le lien"
+                            className="text-muted-foreground hover:text-primary gap-1 sm:gap-2 transition-colors"
+                        >
+                            <Copy className="w-4 h-4" />
+                            <span className="hidden sm:inline">Copier le lien</span>
+                        </Button>
 
                         <Button variant="ghost" size="sm" onClick={handleShare} className="text-muted-foreground hover:text-primary gap-1 sm:gap-2 transition-colors">
                             <Share2 className="w-4 h-4" />
@@ -1142,9 +1209,11 @@ export default function ResourcePage() {
                             <Download className="w-4 h-4" />
                             Télécharger
                         </Button>
-                        <Button variant="outline" size="sm" onClick={handleShare} className="gap-2 text-muted-foreground hover:text-primary flex-1 sm:flex-none">
-                            <Share2 className="w-4 h-4" />
-                            Partager
+                        <Button variant="outline" onClick={handleOpenInChatGPT} className="gap-2 flex-1 sm:flex-none bg-white text-black hover:bg-gray-100 dark:bg-white dark:text-black dark:hover:bg-gray-100" disabled={!downloadUrl}>
+                            <span className="flex items-center justify-center rounded-full bg-white p-1">
+                                <Image src="/assets/images/chatgpt_logo.svg" alt="" width={16} height={16} />
+                            </span>
+                            Ouvrir dans ChatGPT
                         </Button>
                     </CardFooter>
                 </Card>
