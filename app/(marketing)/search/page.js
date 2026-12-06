@@ -2,26 +2,119 @@
 
 import React, { useState, useEffect, Suspense, useRef } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import Link from 'next/link';
-import Image from 'next/image';
+import { useAuth } from '@/context/AuthContext';
 import { db as staticDb } from '@/lib/data';
 import { db, ref, get } from '@/lib/firebase';
-import {
-    } from '@/components/ui/select';
-import { Loader2, FileText, ArrowRight, Search as SearchIcon, BookOpen, Sparkles } from 'lucide-react';
+import { Loader2, FileText, Search as SearchIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import ResourceCard from '@/components/features/resources/ResourceCard';
+
+const SEARCHABLE_RESOURCE_FIELDS = [
+    'title',
+    'description',
+    'professor',
+    'module',
+    'fullModuleName',
+    'fileName',
+    'docType',
+    'type',
+];
+
+function normalizeSearchText(value) {
+    return String(value || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+}
+
+function getSearchableResourceText(resource) {
+    return SEARCHABLE_RESOURCE_FIELDS
+        .map((field) => resource[field])
+        .filter(Boolean)
+        .join(' ');
+}
+
+function getEditDistance(first, second) {
+    let previousRow = Array.from({ length: second.length + 1 }, (_, index) => index);
+
+    for (let firstIndex = 1; firstIndex <= first.length; firstIndex++) {
+        const currentRow = [firstIndex];
+        for (let secondIndex = 1; secondIndex <= second.length; secondIndex++) {
+            currentRow[secondIndex] = Math.min(
+                currentRow[secondIndex - 1] + 1,
+                previousRow[secondIndex] + 1,
+                previousRow[secondIndex - 1] + (first[firstIndex - 1] === second[secondIndex - 1] ? 0 : 1),
+            );
+        }
+        previousRow = currentRow;
+    }
+
+    return previousRow[second.length];
+}
+
+function getSearchSuggestion(searchTerm, resources) {
+    const queryTerms = normalizeSearchText(searchTerm).match(/[a-z0-9]+/g) || [];
+    if (!queryTerms.some((term) => term.length >= 4)) return '';
+
+    const vocabulary = new Map();
+    resources.forEach((resource) => {
+        const originalText = getSearchableResourceText(resource);
+        const words = originalText.match(/[A-Za-zÀ-ÖØ-öø-ÿ0-9]+/g) || [];
+        words.forEach((word) => {
+            const normalizedWord = normalizeSearchText(word);
+            if (normalizedWord.length < 4) return;
+            const existing = vocabulary.get(normalizedWord);
+            vocabulary.set(normalizedWord, {
+                display: existing?.display || word,
+                count: (existing?.count || 0) + 1,
+            });
+        });
+    });
+
+    let changed = false;
+    const suggestedTerms = queryTerms.map((term) => {
+        if (term.length < 4 || vocabulary.has(term)) return term;
+
+        const maxDistance = term.length >= 8 ? 2 : 1;
+        let closestTerm = null;
+        let closestDistance = maxDistance + 1;
+        let closestCount = 0;
+
+        for (const [candidate, details] of vocabulary) {
+            if (Math.abs(candidate.length - term.length) > maxDistance) continue;
+            const distance = getEditDistance(term, candidate);
+            if (
+                distance > 0 &&
+                distance <= maxDistance &&
+                (distance < closestDistance || (distance === closestDistance && details.count > closestCount))
+            ) {
+                closestTerm = details.display;
+                closestDistance = distance;
+                closestCount = details.count;
+            }
+        }
+
+        if (!closestTerm) return term;
+        changed = true;
+        return closestTerm;
+    });
+
+    return changed ? suggestedTerms.join(' ') : '';
+}
+
 function SearchContent() {
     const searchParams = useSearchParams();
     const router = useRouter();
+    const { user, profile } = useAuth();
     const query = searchParams.get('q') || '';
-    const fieldParam = searchParams.get('field') || '';
-
-    const [selectedField, setSelectedField] = useState(fieldParam);
-    const [results, setResults] = useState({ modules: [], resources: [], ads: [] });
+    const userFiliere = profile?.filiere || '';
+    const [results, setResults] = useState([]);
+    const [suggestion, setSuggestion] = useState('');
     const [loading, setLoading] = useState(false);
+    const [searchError, setSearchError] = useState('');
     const [searchInputValue, setSearchInputValue] = useState(query);
     const inputRef = useRef(null);
+    const searchRequestId = useRef(0);
 
     useEffect(() => {
         const handleKeyDown = (e) => {
@@ -35,95 +128,118 @@ function SearchContent() {
     }, []);
 
     useEffect(() => {
-        if (fieldParam) {
-            setSelectedField(fieldParam);
-        }
-    }, [fieldParam]);
-
-    useEffect(() => {
         setSearchInputValue(query);
-        if (query.trim() && selectedField) {
-            performSearch(query, selectedField);
-        } else {
-            setResults({ modules: [], resources: [], ads: [] });
-        }
-    }, [query, selectedField]);
+        const searchTerm = normalizeSearchText(query.trim());
+        const requestId = ++searchRequestId.current;
 
-    const performSearch = async (searchTerm, fieldId) => {
-        setLoading(true);
-        try {
-            const searchLower = searchTerm.toLowerCase();
-
-            // 1. Search in Static Modules (Filtered by field)
-            const fieldModules = staticDb.modules[`${fieldId}-S1`] || []
-                .concat(staticDb.modules[`${fieldId}-S2`] || [])
-                .concat(staticDb.modules[`${fieldId}-S3`] || [])
-                .concat(staticDb.modules[`${fieldId}-S4`] || []);
-
-            const filteredModules = fieldModules.filter(m =>
-                m.name.toLowerCase().includes(searchLower) ||
-                m.id.toLowerCase().includes(searchLower)
-            );
-
-            // 2. Search in Firebase Keywords node for this field
-            const keywordsRef = ref(db, `metadata/keywords/${fieldId}`);
-            const snapshot = await get(keywordsRef);
-            const keywordsData = snapshot.val() || {};
-
-            const filteredResourceIds = Object.entries(keywordsData)
-                .filter(([_id, data]) => data.title?.toLowerCase().includes(searchLower))
-                .map(([id, _data]) => id);
-
-            // 3. Fetch full resource data for matched IDs
-            // (Note: In a high-traffic app, we might want to store more metadata in the keywords node to avoid fetching multiple resources)
-            const fetchedResources = await Promise.all(
-                filteredResourceIds.map(async (id) => {
-                    const resRef = ref(db, `resources/${id}`);
-                    const resSnap = await get(resRef);
-                    if (resSnap.exists()) {
-                        const resData = resSnap.val();
-                        if (resData.unverified !== true) {
-                            return { id, ...resData };
-                        }
-                    }
-                    return null;
-                })
-            );
-
-            setResults({
-                modules: filteredModules,
-                resources: fetchedResources.filter(r => r !== null),
-                ads: [] // Placeholder, will fill below
-            });
-
-            // 4. Fetch Student Ads
-            const adsRef = ref(db, 'studentAds');
-            const adsSnap = await get(adsRef);
-            if (adsSnap.exists()) {
-                const now = new Date();
-                const adsData = Object.entries(adsSnap.val())
-                    .map(([id, data]) => ({ id, ...data }))
-                    .filter(ad =>
-                        ad.status === 'live' &&
-                        (!ad.expirationDate || new Date(ad.expirationDate) > now)
-                    )
-                    .sort(() => Math.random() - 0.5) // Randomize for variety
-                    .slice(0, 2); // Show max 2 ads
-
-                setResults(prev => ({ ...prev, ads: adsData }));
-            }
-        } catch (error) {
-            console.error('Error performing search:', error);
-            setResults({ modules: [], resources: [], ads: [] });
-        } finally {
+        if (!searchTerm) {
+            setResults([]);
+            setSuggestion('');
+            setSearchError('');
             setLoading(false);
+            return;
         }
-    };
+
+        setLoading(true);
+        setSuggestion('');
+        setSearchError('');
+        let cancelled = false;
+
+        const performSearch = async () => {
+            try {
+                if (!db) {
+                    throw new Error('La base de données est indisponible.');
+                }
+
+                const snapshot = await get(ref(db, 'resources'));
+                const resourcesData = snapshot.exists() ? snapshot.val() : {};
+                const allResources = Object.entries(resourcesData).flatMap(([key, value]) => {
+                    if (!value || typeof value !== 'object') return [];
+                    if (value.title || value.type || value.url || value.link || value.file) {
+                        return [{ id: key, ...value }];
+                    }
+
+                    return Object.entries(value)
+                        .filter(([, resource]) => resource && typeof resource === 'object')
+                        .map(([id, resource]) => ({ id, ...resource }));
+                });
+                const searchableResources = allResources.filter((resource) => resource.unverified !== true);
+                const matchedResources = searchableResources.filter((resource) =>
+                    normalizeSearchText(getSearchableResourceText(resource)).includes(searchTerm)
+                );
+                let suggestionToShow = '';
+                if (matchedResources.length === 0 && user) {
+                    try {
+                        const idToken = await user.getIdToken();
+                        const response = await fetch('/api/search-suggestion', {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                Authorization: `Bearer ${idToken}`,
+                            },
+                            body: JSON.stringify({ query: query.trim() }),
+                        });
+                        if (!response.ok) {
+                            throw new Error(`AI suggestion request failed (${response.status}).`);
+                        }
+                        const data = await response.json();
+                        suggestionToShow = typeof data.suggestion === 'string' ? data.suggestion : '';
+                    } catch (error) {
+                        console.warn('AI search suggestion unavailable; using the local fallback:', error);
+                    }
+                    if (!suggestionToShow) {
+                        suggestionToShow = getSearchSuggestion(searchTerm, searchableResources);
+                    }
+                } else if (matchedResources.length === 0) {
+                    suggestionToShow = getSearchSuggestion(searchTerm, searchableResources);
+                }
+
+                const orderedFields = [...staticDb.fields].sort((a, b) => {
+                    if (a.id === userFiliere) return -1;
+                    if (b.id === userFiliere) return 1;
+                    return 0;
+                });
+                const groupedResults = orderedFields.map((field) => ({
+                    ...field,
+                    resources: matchedResources.filter((resource) => {
+                        const resourceFields = [
+                            resource.field,
+                            ...(Array.isArray(resource.fields)
+                                ? resource.fields.map((link) => typeof link === 'string' ? link : link?.fieldId)
+                                : []),
+                        ];
+                        return resourceFields.includes(field.id);
+                    }),
+                }));
+
+                if (!cancelled && requestId === searchRequestId.current) {
+                    setResults(groupedResults);
+                    setSuggestion(suggestionToShow);
+                }
+            } catch (error) {
+                console.error('Error performing search:', error);
+                if (!cancelled && requestId === searchRequestId.current) {
+                    setResults([]);
+                    setSuggestion('');
+                    setSearchError('La recherche est momentanément indisponible. Veuillez réessayer.');
+                }
+            } finally {
+                if (!cancelled && requestId === searchRequestId.current) {
+                    setLoading(false);
+                }
+            }
+        };
+
+        performSearch();
+        return () => {
+            cancelled = true;
+        };
+    }, [query, user, userFiliere]);
 
     const handleSearchSubmit = (e) => {
         e.preventDefault();
-        if (searchInputValue.trim() && selectedField) {
-            router.push(`/search?field=${selectedField}&q=${encodeURIComponent(searchInputValue)}`);
+        if (searchInputValue.trim()) {
+            router.push(`/search?q=${encodeURIComponent(searchInputValue.trim())}`);
         }
     };
 
@@ -134,176 +250,83 @@ function SearchContent() {
                     Recherche
                 </h1>
 
-                {!selectedField ? (
-                    <div className="max-w-4xl mx-auto mt-12 space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-                        <div className="space-y-2">
-                            <h2 className="text-2xl md:text-3xl font-black tracking-tight">Choisissez votre filière</h2>
-                            <p className="text-muted-foreground">Sélectionnez une filière pour commencer à explorer les ressources</p>
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6">
-                            {staticDb.fields.map((field) => (
-                                <button
-                                    key={field.id}
-                                    className="group relative flex flex-col items-center p-8 rounded-2xl bg-card border border-border hover:border-primary/50 transition-all duration-300"
-                                    onClick={() => setSelectedField(field.id)}
-                                >
-                                    <div className="w-14 h-14 rounded-2xl bg-muted flex items-center justify-center text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary transition-all duration-300 mb-6 font-bold uppercase tracking-widest text-xs">
-                                        {field.id.toUpperCase()}
-                                    </div>
-                                    <span className="text-sm font-bold text-foreground group-hover:text-primary transition-colors text-center">
-                                        {field.name}
-                                    </span>
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                ) : (
-                    <div className="max-w-3xl mx-auto relative mt-8 animate-in zoom-in-95 duration-300">
-                        <div className="flex items-center justify-between mb-4 px-2">
-                            <div className="flex items-center gap-2">
-                                <div className="flex items-center gap-2">
-                                    <div className="px-3 py-1 bg-muted border border-border text-muted-foreground font-semibold rounded-lg flex items-center gap-2 text-xs">
-                                        <span className="text-[10px] uppercase tracking-widest opacity-50">Filière</span>
-                                        <span>{staticDb.fields.find(f => f.id === selectedField)?.name}</span>
-                                        <button onClick={() => {
-                                            setSelectedField('');
-                                            setResults({ modules: [], resources: [] });
-                                            setSearchInputValue('');
-                                            router.push('/search');
-                                        }} className="ml-1 text-muted-foreground hover:text-foreground transition-colors">
-                                            <i className="fas fa-times-circle text-xs"></i>
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
+                <div className="max-w-3xl mx-auto relative mt-8">
+                    <form onSubmit={handleSearchSubmit} className="relative group px-1 sm:px-0">
+                        <div className="absolute left-6 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none group-focus-within:text-primary transition-colors z-10">
+                            <SearchIcon className="h-5 w-5" />
                         </div>
 
-                        <form onSubmit={handleSearchSubmit} className="relative group px-1 sm:px-0">
-                            <div className="absolute left-6 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none group-focus-within:text-primary transition-colors z-10">
-                                <SearchIcon className="h-5 w-5" />
-                            </div>
+                        <input
+                            ref={inputRef}
+                            type="text"
+                            className="w-full h-14 sm:h-16 pl-14 sm:pl-16 pr-36 sm:pr-40 rounded-xl border border-border bg-card focus:border-primary/50 focus:outline-none transition-all text-base sm:text-lg placeholder:text-muted-foreground font-medium"
+                            placeholder="Rechercher une ressource..."
+                            value={searchInputValue}
+                            onChange={(e) => setSearchInputValue(e.target.value)}
+                            autoFocus
+                        />
 
-                            <input
-                                ref={inputRef}
-                                type="text"
-                                className="w-full h-14 sm:h-16 pl-14 sm:pl-16 pr-36 sm:pr-40 rounded-xl border border-border bg-card focus:border-primary/50 focus:outline-none transition-all text-base sm:text-lg placeholder:text-muted-foreground font-medium"
-                                placeholder="Rechercher par titre, module, prof..."
-                                value={searchInputValue}
-                                onChange={(e) => setSearchInputValue(e.target.value)}
-                                autoFocus
-                            />
-
-                            <div className="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 flex items-center gap-3">
-                                <div className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-md bg-muted border border-border text-[10px] font-bold text-muted-foreground pointer-events-none">
-                                    <span>Press</span>
-                                    <span className="bg-card px-1 border rounded shadow-sm">/</span>
-                                </div>
-                                <Button
-                                    type="submit"
-                                    className="h-9 sm:h-10 rounded-xl px-5 sm:px-6 font-bold text-xs"
-                                >
-                                    Rechercher
-                                </Button>
+                        <div className="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 flex items-center gap-3">
+                            <div className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-md bg-muted border border-border text-[10px] font-bold text-muted-foreground pointer-events-none">
+                                <span>Press</span>
+                                <span className="bg-card px-1 border rounded shadow-sm">/</span>
                             </div>
-                        </form>
-                    </div>
-                )}
+                            <Button
+                                type="submit"
+                                className="h-9 sm:h-10 rounded-xl px-5 sm:px-6 font-bold text-xs"
+                            >
+                                Rechercher
+                            </Button>
+                        </div>
+                    </form>
+                </div>
             </section>
 
-            {selectedField && (
-                <>
-                    {loading ? (
-                        <div className="flex flex-col items-center justify-center py-20">
-                            <Loader2 className="w-10 h-10 animate-spin text-primary mb-4" />
-                            <p className="text-muted-foreground">Recherche en cours...</p>
-                        </div>
-                    ) : query ? (
-                        <div className="space-y-12">
-                            {/* Modules Results */}
-                            {results.modules.length > 0 && (
-                                <section>
-                                    <h2 className="text-2xl font-semibold mb-6 flex items-center gap-2">
-                                        <BookOpen className="w-6 h-6 text-primary" />
-                                        Modules ({results.modules.length})
-                                    </h2>
-                                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                                        {results.modules.map((module) => (
-                                            <Link key={module.id} href={`/browse?module=${module.id}`} className="group p-5 border border-border rounded-xl hover:border-primary/50 transition-colors bg-card">
-                                                <h3 className="text-base font-bold text-foreground group-hover:text-primary transition-colors">{module.name}</h3>
-                                                <p className="text-[10px] uppercase font-bold text-muted-foreground mt-1">{module.id}</p>
-                                            </Link>
-                                        ))}
-                                    </div>
-                                </section>
-                            )}
-
-                            {/* Student Ads Section */}
-                            {results.ads.length > 0 && (
-                                <section className="bg-blue-50/50 p-8 rounded-[2.5rem] border border-blue-100/50 dark:bg-blue-500/10 dark:border-blue-500/20">
-                                    <h2 className="text-xl font-bold mb-6 flex items-center gap-2 text-blue-900 dark:text-blue-200">
-                                        <Sparkles className="w-5 h-5 text-blue-600" />
-                                        Opportunités Étudiantes
-                                    </h2>
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                        {results.ads.map((ad) => (
-                                            <div key={ad.id} className="group border border-border rounded-xl overflow-hidden hover:border-primary/50 transition-colors flex flex-col sm:flex-row bg-card">
-                                                <div className="w-full sm:w-28 aspect-video sm:aspect-square relative overflow-hidden shrink-0 bg-muted">
-                                                    {ad.type === 'video' ? (
-                                                        <video src={ad.url} className="w-full h-full object-cover" muted />
-                                                    ) : (
-                                                        <Image src={ad.url} alt="" fill className="object-cover" />
-                                                    )}
-                                                </div>
-                                                <div className="p-4 flex flex-col justify-between flex-grow">
-                                                    <div>
-                                                        <div className="flex items-center gap-2 mb-1">
-                                                            <span className="text-[10px] font-bold uppercase tracking-widest text-blue-600 bg-blue-50 px-2 py-0.5 rounded-md dark:text-blue-300 dark:bg-blue-500/15">Annonce</span>
-                                                        </div>
-                                                        <h3 className="text-sm font-bold text-foreground line-clamp-1">{ad.title}</h3>
-                                                        <p className="text-xs text-muted-foreground line-clamp-1 mt-1">{ad.description}</p>
-                                                    </div>
-                                                    <a href={ad.link} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-blue-600 hover:text-blue-700 mt-3 inline-flex items-center gap-1 group/link">
-                                                        Découvrir
-                                                        <ArrowRight className="w-3 h-3 transition-transform group-hover/link:translate-x-0.5" />
-                                                    </a>
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </section>
-                            )}
-
-                            {/* Resources Results */}
-                            <section>
-                                <h2 className="text-2xl font-semibold mb-6 flex items-center gap-2">
-                                    <FileText className="w-6 h-6 text-primary" />
-                                    Ressources ({results.resources.length})
-                                </h2>
-                                {results.resources.length === 0 ? (
-                                    <div className="text-center py-12 bg-muted/30 rounded-xl border border-dashed">
-                                        <p className="text-muted-foreground">Aucune ressource trouvée pour &quot;{query}&quot;</p>
-                                    </div>
-                                ) : (
-                                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                                        {results.resources.map((resource) => (
-                                            <ResourceCard
-                                                key={resource.id}
-                                                resource={resource}
-                                                showModule={true}
-                                                showDescription={true}
-                                            />
-                                        ))}
-                                    </div>
-                                )}
-                            </section>
-                        </div>
-                    ) : (
-                        <div className="text-center py-20">
-                            <SearchIcon className="w-16 h-16 text-muted/30 mx-auto mb-4" />
-                            <p className="text-xl text-muted-foreground">Entrez un terme pour commencer votre recherche dans cette filière</p>
-                        </div>
+            {loading ? (
+                <div className="flex flex-col items-center justify-center py-20">
+                    <Loader2 className="w-10 h-10 animate-spin text-primary mb-4" />
+                    <p className="text-muted-foreground">Recherche en cours...</p>
+                </div>
+            ) : searchError ? (
+                <div role="alert" className="text-center py-12 text-destructive">{searchError}</div>
+            ) : query.trim() ? (
+                <div className="space-y-10">
+                    {suggestion && (
+                        <p className="text-center text-muted-foreground">
+                            Vouliez-vous dire{' '}
+                            <button
+                                type="button"
+                                className="font-semibold text-primary underline underline-offset-4"
+                                onClick={() => router.push(`/search?q=${encodeURIComponent(suggestion)}`)}
+                            >
+                                {suggestion}
+                            </button>
+                            {' ?'}
+                        </p>
                     )}
-                </>
+                    {results.map((field) => (
+                        <section key={field.id}>
+                            <h2 className="text-xl font-semibold mb-4 flex items-center gap-2">
+                                <FileText className="w-5 h-5 text-primary" />
+                                {field.name}
+                            </h2>
+                            {field.resources.length === 0 ? (
+                                <p className="text-muted-foreground py-3">Rien</p>
+                            ) : (
+                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                                    {field.resources.map((resource) => (
+                                        <ResourceCard key={`${field.id}-${resource.id}`} resource={resource} />
+                                    ))}
+                                </div>
+                            )}
+                        </section>
+                    ))}
+                </div>
+            ) : (
+                <div className="text-center py-20">
+                    <SearchIcon className="w-16 h-16 text-muted/30 mx-auto mb-4" />
+                    <p className="text-xl text-muted-foreground">Entrez un terme pour rechercher des ressources</p>
+                </div>
             )}
         </main>
     );

@@ -1,5 +1,4 @@
 import { useState, useMemo } from 'react';
-import { db, ref, set } from '@/lib/firebase';
 import { db as staticDb } from '@/lib/data'; // Import static data for filieres/modules
 import { useDialog } from '@/context/DialogContext';
 import {
@@ -7,7 +6,6 @@ import {
     FileText,
     AlertCircle,
     ArrowUpRight,
-    Search as SearchIcon,
     Loader2,
     PieChart as PieChartIcon,
     BarChart3,
@@ -75,8 +73,7 @@ function calculateGrowth(items, now, periodDays) {
 }
 
 export default function AdminOverview({ stats, resources, users = [], bugReports = [], setActiveTab }) {
-    const { showSuccess, showError, showConfirm } = useDialog();
-    const [rebuilding, setRebuilding] = useState(false);
+    const { showSuccess, showError } = useDialog();
     const [isMounted, setIsMounted] = useState(false);
 
     // Mounting check for Recharts in Next.js
@@ -242,42 +239,6 @@ export default function AdminOverview({ stats, resources, users = [], bugReports
         };
     }, [resources, users, bugReports, selectedField, selectedSem]);
 
-    const handleRebuildIndex = async () => {
-        const confirmed = await showConfirm("Voulez-vous vraiment reconstruire l'index de recherche ? Cela indexera toutes les ressources existantes.", {
-            type: 'warning',
-            title: 'Reconstruire l\'index',
-            confirmLabel: 'Reconstruire'
-        });
-        if (!confirmed) return;
-
-        setRebuilding(true);
-        try {
-            let count = 0;
-            for (const res of resources) {
-                if (!res.title || res.unverified) continue;
-
-                const fields = new Set([
-                    res.field,
-                    ...(Array.isArray(res.fields) ? res.fields.map(link => link.fieldId) : [])
-                ].filter(Boolean));
-                for (const field of fields) {
-                    const keywordRef = ref(db, `metadata/keywords/${field}/${res.id}`);
-                    await set(keywordRef, {
-                        title: res.title,
-                        resourceId: res.id
-                    });
-                    count++;
-                }
-            }
-            showSuccess(`Index reconstruit avec succès ! ${count} ressources indexées.`);
-        } catch (error) {
-            console.error("Error rebuilding index:", error);
-            showError("Erreur lors de la reconstruction de l'index.");
-        } finally {
-            setRebuilding(false);
-        }
-    };
-
     const availableSemesters = selectedField 
         ? (staticDb.fields.find(f => f.id === selectedField)?.semesters || staticDb.semesters)
         : staticDb.semesters;
@@ -302,16 +263,6 @@ export default function AdminOverview({ stats, resources, users = [], bugReports
                             <SelectItem value="90">90 derniers jours</SelectItem>
                         </SelectContent>
                     </Select>
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        className="gap-2 text-primary border-primary/20 hover:bg-primary/5 rounded-xl px-4"
-                        onClick={handleRebuildIndex}
-                        disabled={rebuilding}
-                    >
-                        {rebuilding ? <Loader2 className="w-4 h-4 animate-spin" /> : <SearchIcon className="w-4 h-4" />}
-                        Reconstruire l&apos;index
-                    </Button>
                     <Button
                         variant="outline"
                         size="sm"
