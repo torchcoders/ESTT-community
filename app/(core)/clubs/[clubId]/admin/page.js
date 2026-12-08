@@ -24,6 +24,7 @@ import { sendPrivateNotification, NOTIF_TYPES } from '@/lib/notifications';
 import { generatePDF, generateAllFormResponsesPDF, generateCertificate, generateAttendanceList, generatePostPDF } from '@/lib/pdfUtils';
 import { uploadToImgBB } from '@/lib/uploadUtils';
 import { downloadFormResponsesExcel } from '@/lib/exportFormResponsesToExcel';
+import FormFieldsEditor from '@/components/clubs/FormFieldsEditor';
 
 
 export default function ClubAdminPage() {
@@ -85,6 +86,8 @@ export default function ClubAdminPage() {
         description: '',
         fields: [{ id: Date.now(), label: '', type: 'text', required: true }] // Improved initial ID
     });
+    const [editingForm, setEditingForm] = useState(null); // { id, title, description, fields } when editing a published form
+    const [updatingForm, setUpdatingForm] = useState(false);
 
     // Events Management
     const [events, setEvents] = useState([]);
@@ -230,7 +233,7 @@ export default function ClubAdminPage() {
             }
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [club, user, clubId]);
+    }, [club, user]);
 
     // Notification Settings
     const [notificationSettings, setNotificationSettings] = useState({
@@ -769,6 +772,67 @@ export default function ClubAdminPage() {
             setMessage(error.message || 'Erreur lors de la création');
         } finally {
             setCreatingForm(false);
+        }
+    };
+
+    const handleStartEditForm = (form) => {
+        setEditingForm({
+            id: form.id,
+            title: form.title || '',
+            description: form.description || '',
+            fields: (form.fields || []).map(field => ({ ...field }))
+        });
+    };
+
+    const handleAddEditField = () => {
+        setEditingForm(prev => prev ? {
+            ...prev,
+            fields: [
+                ...prev.fields,
+                { id: Date.now(), label: '', type: 'text', required: false, options: '' }
+            ]
+        } : prev);
+    };
+
+    const handleRemoveEditField = (id) => {
+        setEditingForm(prev => prev ? {
+            ...prev,
+            fields: prev.fields.filter(field => field.id !== id)
+        } : prev);
+    };
+
+    const handleUpdateEditField = (id, key, value) => {
+        setEditingForm(prev => prev ? {
+            ...prev,
+            fields: prev.fields.map(field => field.id === id ? { ...field, [key]: value } : field)
+        } : prev);
+    };
+
+    const handleUpdateForm = async (e) => {
+        e.preventDefault();
+        if (!editingForm) return;
+
+        try {
+            if (!editingForm.title.trim()) throw new Error('Le titre est requis');
+            if (editingForm.fields.length === 0) throw new Error('Au moins un champ est requis');
+
+            setUpdatingForm(true);
+
+            await update(ref(db, `clubs/${databaseClubId}/forms/${editingForm.id}`), {
+                title: editingForm.title,
+                description: editingForm.description,
+                fields: editingForm.fields,
+                updatedAt: Date.now()
+            });
+
+            setMessage('Formulaire mis à jour avec succès');
+            setEditingForm(null);
+            fetchClubData();
+        } catch (error) {
+            console.error(error);
+            setMessage(error.message || 'Erreur lors de la mise à jour');
+        } finally {
+            setUpdatingForm(false);
         }
     };
 
@@ -1348,7 +1412,8 @@ export default function ClubAdminPage() {
                     <div className="flex flex-col md:flex-row gap-8">
                         {/* Sidebar / Navigation */}
                         <div className={cn(
-                            "fixed inset-y-0 left-0 z-50 w-64 bg-card border-r transform transition-transform duration-200 ease-in-out md:relative md:translate-x-0 md:bg-transparent md:border-none overflow-y-auto",
+                            "fixed inset-y-0 left-0 z-50 w-64 bg-card border-r transform transition-transform duration-200 ease-in-out overflow-y-auto",
+                            "md:sticky md:top-16 md:z-auto md:h-[calc(100vh-4rem)] md:w-64 md:translate-x-0 md:bg-transparent md:border-none md:shadow-none",
                             isSidebarOpen ? "translate-x-0" : "-translate-x-full"
                         )}>
                             <div className="p-4 md:p-0">
@@ -1408,7 +1473,7 @@ export default function ClubAdminPage() {
                         )}
 
                         {/* Main Content Area */}
-                        <div className="flex-1 min-w-0">
+                        <div className="flex-1 min-w-0 -mt-20 md:-mt-24">
                             <div className="md:hidden mb-4">
                                 <Button variant="outline" size="sm" onClick={() => setIsSidebarOpen(true)} className="gap-2">
                                     <Menu className="w-4 h-4" /> Menu de gestion
@@ -2868,75 +2933,12 @@ export default function ClubAdminPage() {
                                                     </div>
 
 
-                                                    <div className="space-y-3 border p-4 rounded-md">
-                                                        <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between">
-                                                            <Label>Champs du formulaire</Label>
-                                                            <Button type="button" variant="outline" size="sm" onClick={handleAddField}>
-                                                                <Plus className="w-4 h-4 mr-2" /> Ajouter un champ
-                                                            </Button>
-                                                        </div>
-
-                                                        {newForm.fields.map((field) => (
-                                                            <div key={field.id} className="flex gap-2 items-start">
-                                                                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 flex-1">
-                                                                    <Input
-                                                                        placeholder="Nom du champ"
-                                                                        value={field.label}
-                                                                        onChange={e => handleUpdateField(field.id, 'label', e.target.value)}
-                                                                        required
-                                                                    />
-                                                                    <Select
-                                                                        value={field.type}
-                                                                        onValueChange={v => handleUpdateField(field.id, 'type', v)}
-                                                                    >
-                                                                        <SelectTrigger>
-                                                                            <SelectValue />
-                                                                        </SelectTrigger>
-                                                                        <SelectContent>
-                                                                            <SelectItem value="text">Texte court</SelectItem>
-                                                                            <SelectItem value="textarea">Paragraphe</SelectItem>
-                                                                            <SelectItem value="number">Nombre</SelectItem>
-                                                                            <SelectItem value="email">Email</SelectItem>
-                                                                            <SelectItem value="tel">Téléphone</SelectItem>
-                                                                            <SelectItem value="select">Liste déroulante</SelectItem>
-                                                                            <SelectItem value="radio">Choix unique (Radio)</SelectItem>
-                                                                            <SelectItem value="checkbox">Choix multiples (Cocher)</SelectItem>
-                                                                            <SelectItem value="boolean">Case à cocher (Oui/Non)</SelectItem>
-                                                                        </SelectContent>
-                                                                    </Select>
-                                                                    <div className="flex items-center gap-2">
-                                                                        <Label className="text-xs">Requis ?</Label>
-                                                                        <input
-                                                                            type="checkbox"
-                                                                            checked={field.required}
-                                                                            onChange={e => handleUpdateField(field.id, 'required', e.target.checked)}
-                                                                        />
-                                                                    </div>
-                                                                    {['select', 'radio', 'checkbox'].includes(field.type) && (
-                                                                        <div className="col-span-full space-y-1 mt-1">
-                                                                            <Label className="text-xs font-semibold">Options (séparées par des virgules)</Label>
-                                                                            <Input
-                                                                                placeholder="Option 1, Option 2, Option 3"
-                                                                                value={field.options || ''}
-                                                                                onChange={e => handleUpdateField(field.id, 'options', e.target.value)}
-                                                                                className="h-8"
-                                                                            />
-                                                                        </div>
-                                                                    )}
-                                                                </div>
-                                                                <Button
-                                                                    type="button"
-                                                                    variant="ghost"
-                                                                    size="sm"
-                                                                    className="text-destructive"
-                                                                    onClick={() => handleRemoveField(field.id)}
-                                                                    disabled={newForm.fields.length <= 1}
-                                                                >
-                                                                    <Trash2 className="w-4 h-4" />
-                                                                </Button>
-                                                            </div>
-                                                        ))}
-                                                    </div>
+                                                    <FormFieldsEditor
+                                                        fields={newForm.fields}
+                                                        onAdd={handleAddField}
+                                                        onRemove={handleRemoveField}
+                                                        onUpdate={handleUpdateField}
+                                                    />
 
                                                     <Button type="submit" disabled={creatingForm}>
                                                         {creatingForm ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Créer le formulaire'}
@@ -2958,12 +2960,12 @@ export default function ClubAdminPage() {
                                                         {forms.map(form => (
                                                             <Card key={form.id} className="bg-muted">
                                                                 <div className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                                                                    <div>
+                                                                    <div className="min-w-0 flex-1">
                                                                         <h3 className="font-bold flex items-center gap-2">
                                                                             {form.title}
                                                                         </h3>
-                                                                        <p className="text-sm text-muted-foreground">{form.description}</p>
-                                                                        <div className="flex gap-2 mt-2">
+                                                                        <p className="text-sm text-muted-foreground break-words">{form.description}</p>
+                                                                        <div className="flex flex-wrap items-center gap-2 mt-2">
                                                                             <button
                                                                                 onClick={() => {
                                                                                     navigator.clipboard.writeText(`${window.location.origin}/clubs/${clubId}/forms/${form.id}`);
@@ -2979,23 +2981,32 @@ export default function ClubAdminPage() {
                                                                             </Link>
                                                                         </div>
                                                                     </div>
-                                                                    <div className="grid grid-cols-2 gap-2">
+                                                                    <div className="flex flex-wrap items-center gap-2 w-full md:w-auto md:justify-end">
                                                                         <Button
                                                                             variant="outline"
                                                                             size="sm"
                                                                             onClick={() => fetchSubmissions(form)}
-                                                                            className="h-8"
+                                                                            className="h-9 flex-1 shrink-0 whitespace-nowrap sm:flex-none"
                                                                         >
-                                                                            <Users className="w-4 h-4 mr-2" />
+                                                                            <Users className="w-4 h-4" />
                                                                             Réponses
+                                                                        </Button>
+                                                                        <Button
+                                                                            variant="outline"
+                                                                            size="sm"
+                                                                            onClick={() => handleStartEditForm(form)}
+                                                                            className="h-9 flex-1 shrink-0 whitespace-nowrap sm:flex-none"
+                                                                        >
+                                                                            <Edit className="w-4 h-4" />
+                                                                            Modifier
                                                                         </Button>
                                                                         <Button
                                                                             variant="ghost"
                                                                             size="sm"
-                                                                            className="text-destructive hover:bg-destructive/10 h-8"
+                                                                            className="text-destructive hover:bg-destructive/10 hover:text-destructive h-9 flex-1 shrink-0 whitespace-nowrap sm:flex-none"
                                                                             onClick={() => handleDeleteForm(form.id)}
                                                                         >
-                                                                            <Trash2 className="w-4 h-4 mr-2" />
+                                                                            <Trash2 className="w-4 h-4" />
                                                                             Supprimer
                                                                         </Button>
                                                                     </div>
@@ -3006,6 +3017,57 @@ export default function ClubAdminPage() {
                                                 )}
                                             </CardContent>
                                         </Card>
+
+                                        {/* Edit Form Dialog */}
+                                        <Dialog open={!!editingForm} onOpenChange={(open) => { if (!open) setEditingForm(null); }}>
+                                            <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+                                                <DialogHeader>
+                                                    <DialogTitle>Modifier le formulaire</DialogTitle>
+                                                    <DialogDescription>
+                                                        Modifiez le titre, la description et les champs du formulaire publié.
+                                                    </DialogDescription>
+                                                </DialogHeader>
+                                                {editingForm && (
+                                                    <form onSubmit={handleUpdateForm} className="space-y-4">
+                                                        <div className="grid md:grid-cols-2 gap-4">
+                                                            <div className="space-y-2">
+                                                                <Label>Titre du formulaire</Label>
+                                                                <Input
+                                                                    value={editingForm.title}
+                                                                    onChange={e => setEditingForm(prev => ({ ...prev, title: e.target.value }))}
+                                                                    placeholder="Ex: Inscription Hackathon"
+                                                                    required
+                                                                />
+                                                            </div>
+                                                            <div className="space-y-2">
+                                                                <Label>Description</Label>
+                                                                <Input
+                                                                    value={editingForm.description}
+                                                                    onChange={e => setEditingForm(prev => ({ ...prev, description: e.target.value }))}
+                                                                    placeholder="Courte description..."
+                                                                />
+                                                            </div>
+                                                        </div>
+
+                                                        <FormFieldsEditor
+                                                            fields={editingForm.fields}
+                                                            onAdd={handleAddEditField}
+                                                            onRemove={handleRemoveEditField}
+                                                            onUpdate={handleUpdateEditField}
+                                                        />
+
+                                                        <DialogFooter className="gap-2">
+                                                            <Button type="button" variant="outline" onClick={() => setEditingForm(null)} disabled={updatingForm}>
+                                                                Annuler
+                                                            </Button>
+                                                            <Button type="submit" disabled={updatingForm}>
+                                                                {updatingForm ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Enregistrer les modifications'}
+                                                            </Button>
+                                                        </DialogFooter>
+                                                    </form>
+                                                )}
+                                            </DialogContent>
+                                        </Dialog>
                                     </div>
                                 )}
                             </TabsContent>
