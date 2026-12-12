@@ -1,3 +1,11 @@
+# [1.47.0](https://github.com/torchcoders/ESTT-community/compare/v1.46.1...v1.47.0) (2026-12-12)
+
+
+### Features
+
+* add sponsored ad banner placements ([6e735b2](https://github.com/torchcoders/ESTT-community/commit/6e735b215d849668a68596df51013fa6b97db795))
+* sponsored-ad-banner-placements  Merget PR [#68](https://github.com/torchcoders/ESTT-community/issues/68)  ([033206a](https://github.com/torchcoders/ESTT-community/commit/033206af5b8aebbe00dbfffd40b00ff8eb778b8a))
+
 ## [1.46.1](https://github.com/torchcoders/ESTT-community/compare/v1.46.0...v1.46.1) (2026-12-06)
 
 # [1.46.0](https://github.com/torchcoders/ESTT-community/compare/v1.45.0...v1.46.0) (2026-12-06)
