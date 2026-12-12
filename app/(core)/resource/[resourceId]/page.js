@@ -15,6 +15,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import ResourceCard from '@/components/features/resources/ResourceCard';
+import StudentAdBanner from '@/components/features/marketing/StudentAdBanner';
+import { getRandomLiveAd } from '@/lib/ad-constants';
 import Link from 'next/link';
 import Image from 'next/image';
 
@@ -37,6 +39,7 @@ export default function ResourcePage() {
     const { showWarning, showError, showSuccess } = useDialog();
 
     const [resource, setResource] = useState(null);
+    const [sponsoredAd, setSponsoredAd] = useState(null);
     const [relatedResources, setRelatedResources] = useState([]);
     const [isRelatedResourcesOpen, setIsRelatedResourcesOpen] = useState(false);
     const [isPreviewFullscreen, setIsPreviewFullscreen] = useState(false);
@@ -100,6 +103,29 @@ export default function ResourcePage() {
             loadViewCount();
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [resourceId]);
+
+    useEffect(() => {
+        let cancelled = false;
+        setSponsoredAd(null);
+
+        const fetchSponsoredAd = async () => {
+            if (!db) return;
+
+            try {
+                const snapshot = await get(ref(db, 'studentAds'));
+                if (!cancelled) {
+                    setSponsoredAd(snapshot.exists() ? getRandomLiveAd(snapshot.val()) : null);
+                }
+            } catch (fetchError) {
+                console.error('Error fetching sponsored ad for resource page:', fetchError);
+            }
+        };
+
+        fetchSponsoredAd();
+        return () => {
+            cancelled = true;
+        };
     }, [resourceId]);
 
     useEffect(() => {
@@ -1482,6 +1508,8 @@ export default function ResourcePage() {
                         )}
                     </CardContent>
                 </Card>
+
+                <StudentAdBanner ad={sponsoredAd} variant="banner" />
             </div>
         </main>
     );

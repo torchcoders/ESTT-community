@@ -3,14 +3,15 @@
 import React, { useState, useEffect, Suspense, useRef } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import Image from 'next/image';
 import { db as staticDb } from '@/lib/data';
 import { db, ref, get } from '@/lib/firebase';
 import {
     } from '@/components/ui/select';
-import { Loader2, FileText, ArrowRight, Search as SearchIcon, BookOpen, Sparkles } from 'lucide-react';
+import { Loader2, FileText, Search as SearchIcon, BookOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import ResourceCard from '@/components/features/resources/ResourceCard';
+import StudentAdBanner from '@/components/features/marketing/StudentAdBanner';
+import { getRandomLiveAd } from '@/lib/ad-constants';
 function SearchContent() {
     const searchParams = useSearchParams();
     const router = useRouter();
@@ -99,19 +100,8 @@ function SearchContent() {
             // 4. Fetch Student Ads
             const adsRef = ref(db, 'studentAds');
             const adsSnap = await get(adsRef);
-            if (adsSnap.exists()) {
-                const now = new Date();
-                const adsData = Object.entries(adsSnap.val())
-                    .map(([id, data]) => ({ id, ...data }))
-                    .filter(ad =>
-                        ad.status === 'live' &&
-                        (!ad.expirationDate || new Date(ad.expirationDate) > now)
-                    )
-                    .sort(() => Math.random() - 0.5) // Randomize for variety
-                    .slice(0, 2); // Show max 2 ads
-
-                setResults(prev => ({ ...prev, ads: adsData }));
-            }
+            const ad = adsSnap.exists() ? getRandomLiveAd(adsSnap.val()) : null;
+            setResults(prev => ({ ...prev, ads: ad ? [ad] : [] }));
         } catch (error) {
             console.error('Error performing search:', error);
             setResults({ modules: [], resources: [], ads: [] });
@@ -239,37 +229,9 @@ function SearchContent() {
 
                             {/* Student Ads Section */}
                             {results.ads.length > 0 && (
-                                <section className="bg-blue-50/50 p-8 rounded-[2.5rem] border border-blue-100/50 dark:bg-blue-500/10 dark:border-blue-500/20">
-                                    <h2 className="text-xl font-bold mb-6 flex items-center gap-2 text-blue-900 dark:text-blue-200">
-                                        <Sparkles className="w-5 h-5 text-blue-600" />
-                                        Opportunités Étudiantes
-                                    </h2>
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                        {results.ads.map((ad) => (
-                                            <div key={ad.id} className="group border border-border rounded-xl overflow-hidden hover:border-primary/50 transition-colors flex flex-col sm:flex-row bg-card">
-                                                <div className="w-full sm:w-28 aspect-video sm:aspect-square relative overflow-hidden shrink-0 bg-muted">
-                                                    {ad.type === 'video' ? (
-                                                        <video src={ad.url} className="w-full h-full object-cover" muted />
-                                                    ) : (
-                                                        <Image src={ad.url} alt="" fill className="object-cover" />
-                                                    )}
-                                                </div>
-                                                <div className="p-4 flex flex-col justify-between flex-grow">
-                                                    <div>
-                                                        <div className="flex items-center gap-2 mb-1">
-                                                            <span className="text-[10px] font-bold uppercase tracking-widest text-blue-600 bg-blue-50 px-2 py-0.5 rounded-md dark:text-blue-300 dark:bg-blue-500/15">Annonce</span>
-                                                        </div>
-                                                        <h3 className="text-sm font-bold text-foreground line-clamp-1">{ad.title}</h3>
-                                                        <p className="text-xs text-muted-foreground line-clamp-1 mt-1">{ad.description}</p>
-                                                    </div>
-                                                    <a href={ad.link} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-blue-600 hover:text-blue-700 mt-3 inline-flex items-center gap-1 group/link">
-                                                        Découvrir
-                                                        <ArrowRight className="w-3 h-3 transition-transform group-hover/link:translate-x-0.5" />
-                                                    </a>
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
+                                <section>
+                                    <h2 className="mb-4 text-xl font-bold text-foreground">Annonces sponsorisées</h2>
+                                    <StudentAdBanner ad={results.ads[0]} variant="banner" />
                                 </section>
                             )}
 
