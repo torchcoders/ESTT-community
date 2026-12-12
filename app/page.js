@@ -11,6 +11,7 @@ import AdsPreview from '@/components/features/marketing/AdsPreview';
 import LatestActivity from '@/components/features/marketing/LatestActivity';
 import StructuredData from '@/components/layout/StructuredData';
 import PromotionalModal from '@/components/features/promotions/PromotionalModal';
+import { getRandomLiveAd, getRandomLiveAds } from '@/lib/ad-constants';
 import { useSearchParams } from 'next/navigation';
 
 
@@ -147,40 +148,28 @@ export default function Home() {
                 // Fetch student ads
                 const adsRef = ref(firebaseDb, 'studentAds');
                 const adsSnap = await get(adsRef);
-                const now = new Date();
-                let liveAds = [];
-
-                if (adsSnap.exists()) {
-                    liveAds = Object.entries(adsSnap.val()).map(([id, data]) => ({
-                        id,
-                        ...data
-                    }))
-                        .filter(ad => ad.status === 'live' && (!ad.expirationDate || new Date(ad.expirationDate) > now));
-
-                    setStudentAds(liveAds.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 6));
-                }
+                const adsData = adsSnap.exists() ? adsSnap.val() : {};
+                const selectedAd = getRandomLiveAd(adsData);
+                const carouselAds = getRandomLiveAds(adsData, 3);
+                setStudentAds(selectedAd ? [selectedAd] : []);
                 setLoadingAds(false);
 
-                // Inject ads into carousel (limit to top 3 ads in carousel)
-                const adSlides = liveAds.slice(0, 3).map(ad => ({
+                const adSlides = carouselAds.map(ad => ({
                     id: ad.id,
                     title: ad.title,
                     content: ad.description,
                     imageUrl: ad.url,
-                    clubName: 'Opportunité',
-                    clubLogo: 'https://fnaiedociknutdxoezhn.supabase.co/storage/v1/object/public/resources/adsavatar.png',
-                    themeColor: '#10b981', // emerald-500
+                    themeColor: '#10b981',
                     isAd: true,
                     link: ad.link,
                     createdAt: new Date(ad.createdAt).getTime()
                 }));
 
-                const combinedSlides = [...allAnnouncements, ...adSlides].sort((a, b) => b.createdAt - a.createdAt);
-
-                // Prioritize those with images
-                const withImages = combinedSlides.filter(p => p.imageUrl);
-                const withoutImages = combinedSlides.filter(p => !p.imageUrl);
-                setAnnouncements([...withImages, ...withoutImages].slice(0, 10));
+                const announcementsWithImages = allAnnouncements.filter(post => post.imageUrl);
+                const announcementsWithoutImages = allAnnouncements.filter(post => !post.imageUrl);
+                const regularSlides = [...announcementsWithImages, ...announcementsWithoutImages]
+                    .slice(0, 10 - adSlides.length);
+                setAnnouncements([...regularSlides, ...adSlides].sort((a, b) => b.createdAt - a.createdAt));
 
                 setLoadingAnnouncements(false);
             } catch (error) {

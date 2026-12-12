@@ -14,8 +14,10 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select';
-import { Badge, Loader2, FolderOpen, User, BookOpen, ClipboardList, FlaskConical, FileCheck, Layers, ArrowRight, Star } from 'lucide-react';
+import { Badge, Loader2, FolderOpen, User, BookOpen, ClipboardList, FlaskConical, FileCheck, Layers } from 'lucide-react';
 import ResourceCard from '@/components/features/resources/ResourceCard';
+import StudentAdBanner from '@/components/features/marketing/StudentAdBanner';
+import { getRandomLiveAd } from '@/lib/ad-constants';
 
 const RESOURCE_CATEGORIES = [
     { id: 'Cours', label: 'Cours', icon: <BookOpen className="w-5 h-5 text-blue-500" /> },
@@ -135,15 +137,8 @@ export default function BrowsePage() {
     const fetchAds = async () => {
         const adsRef = ref(db, 'studentAds');
         const snapshot = await get(adsRef);
-        if (snapshot.exists()) {
-            const now = new Date();
-            const adsData = Object.entries(snapshot.val())
-                .map(([id, data]) => ({ id, ...data }))
-                .filter(ad => ad.status === 'live' && (!ad.expirationDate || new Date(ad.expirationDate) > now))
-                .sort(() => Math.random() - 0.5)
-                .slice(0, 1);
-            setAds(adsData);
-        }
+        const ad = snapshot.exists() ? getRandomLiveAd(snapshot.val()) : null;
+        setAds(ad ? [ad] : []);
     };
 
     const fetchResources = async () => {
@@ -442,62 +437,9 @@ export default function BrowsePage() {
                         </div>
                     ) : (
                         <div className="space-y-8 md:space-y-10">
-                            {/* Student Ad Card - compact on mobile, hero on md+ */}
+                            {/* Sponsored ad */}
                             {ads.length > 0 && (
-                                <div className="bg-gradient-to-r from-primary/5 to-transparent border border-primary/10 rounded-xl overflow-hidden relative">
-
-                                    {/* ── Mobile layout (< md) ── 16:4 banner + content below */}
-                                    <div className="flex md:hidden flex-col">
-                                        {ads[0].url && (
-                                            <div className="w-full aspect-video overflow-hidden">
-                                                <img src={ads[0].url} alt="" className="w-full h-full object-cover" />
-                                            </div>
-                                        )}
-                                        <div className="flex items-center gap-3 p-3">
-                                            <div className="flex-1 min-w-0">
-                                                <div className="flex items-center gap-1.5 mb-0.5">
-                                                    <Badge className="bg-primary/10 text-primary border-0 text-[9px] font-black uppercase py-0 px-1.5">Focus</Badge>
-                                                </div>
-                                                <p className="text-sm font-bold text-foreground line-clamp-1">{ads[0].title}</p>
-                                                <p className="text-xs text-muted-foreground line-clamp-1 mt-0.5">{ads[0].description}</p>
-                                            </div>
-                                            {ads[0].link && (
-                                                <a href={ads[0].link} target="_blank" rel="noopener noreferrer" className="shrink-0">
-                                                    <span className="text-xs font-bold text-primary flex items-center gap-1 bg-primary/5 px-2.5 py-1 rounded-full whitespace-nowrap">
-                                                        Voir <ArrowRight className="w-3 h-3" />
-                                                    </span>
-                                                </a>
-                                            )}
-                                        </div>
-                                    </div>
-
-                                    {/* ── Desktop layout (md+) ── hero card */}
-                                    <div className="hidden md:flex flex-row gap-8 items-center p-6">
-                                        <div className="w-1/3 aspect-video relative rounded-xl overflow-hidden shadow-2xl border-4 border-white">
-                                            <img src={ads[0].url} alt="" className="w-full h-full object-cover" />
-                                            <div className="absolute top-3 left-3">
-                                                <Badge className="bg-white/90 text-primary hover:bg-white text-[10px] font-black uppercase shadow-sm">Focus</Badge>
-                                            </div>
-                                        </div>
-                                        <div className="flex-1 space-y-4">
-                                            <div>
-                                                <h3 className="text-2xl font-black text-foreground mb-2">{ads[0].title}</h3>
-                                                <p className="text-muted-foreground text-lg leading-relaxed">{ads[0].description}</p>
-                                            </div>
-                                            {ads[0].link && (
-                                                <a href={ads[0].link} target="_blank" rel="noopener noreferrer">
-                                                    <Button variant="default" className="rounded-full shadow-lg hover:shadow-primary/25 transition-all">
-                                                        Découvrir l&apos;annonce <ArrowRight className="ml-2 w-4 h-4" />
-                                                    </Button>
-                                                </a>
-                                            )}
-                                        </div>
-                                    </div>
-
-                                    <div className="absolute top-4 right-4 opacity-5 hidden md:block">
-                                        <Star className="w-24 h-24 fill-primary text-primary rotate-12" />
-                                    </div>
-                                </div>
+                                <StudentAdBanner ad={ads[0]} variant="banner" />
                             )}
 
                             {RESOURCE_CATEGORIES.map((category) => {
