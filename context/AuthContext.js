@@ -13,6 +13,7 @@ import {
     GoogleAuthProvider
 } from 'firebase/auth';
 import { auth, db, ref, onValue, get, update } from '@/lib/firebase';
+import { classifyAcademicEmail, getAcademicEmailError } from '@/lib/academicEmail';
 
 const AuthContext = createContext({});
 
@@ -119,7 +120,7 @@ export const AuthProvider = ({ children }) => {
         return sendEmailVerification(user);
     };
 
-    const signInWithGoogle = async () => {
+    const signInWithGoogle = async (beforeProfessorSignup) => {
         const { signInWithPopup } = await import('firebase/auth');
         const { googleProvider, get, set } = await import('@/lib/firebase');
 
@@ -133,23 +134,12 @@ export const AuthProvider = ({ children }) => {
 
             const email = user.email.toLowerCase();
 
-            let isAllowed = false;
-            if (email.endsWith('@etu.uae.ac.ma')) {
-                isAllowed = true;
-            } else if (email.endsWith('@gmail.com')) {
-                const snapshot = await get(ref(db, 'emailExceptions'));
-                if (snapshot.exists()) {
-                    const exceptions = snapshot.val();
-                    const allowedEmails = Object.values(exceptions);
-                    if (allowedEmails.includes(email.trim())) {
-                        isAllowed = true;
-                    }
-                }
-            }
-
-            if (!isAllowed) {
+            const emailType = classifyAcademicEmail(email);
+            if (emailType !== 'student' && emailType !== 'professor') {
                 await firebaseSignOut(auth);
-                throw new Error('Seuls les e-mails académiques (@etu.uae.ac.ma) sont autorisés.');
+                throw new Error(emailType === 'student-alias'
+                    ? getAcademicEmailError(email)
+                    : 'Utilisez @etu.uae.ac.ma pour les étudiants ou @uae.ac.ma pour les professeurs.');
             }
 
             // Check if profile exists, if not create one
@@ -157,16 +147,30 @@ export const AuthProvider = ({ children }) => {
             const profileSnap = await get(userRef);
 
             if (!profileSnap.exists()) {
+                if (emailType === 'professor' && beforeProfessorSignup) {
+                    const confirmed = await beforeProfessorSignup({ email, emailType, isNewUser: true });
+                    if (!confirmed) {
+                        await firebaseSignOut(auth);
+                        const error = new Error('Professor account creation cancelled.');
+                        error.code = 'auth/professor-signup-cancelled';
+                        throw error;
+                    }
+                }
+
                 const nameParts = user.displayName ? user.displayName.split(' ') : ['Étudiant', 'ESTT'];
+                const academicYear = new Date().getFullYear() - (new Date().getMonth() < 8 ? 1 : 0);
                 await set(userRef, {
                     email: email,
                     firstName: nameParts[0] || 'Étudiant',
                     lastName: nameParts.slice(1).join(' ') || 'ESTT',
                     createdAt: Date.now(),
-                    filiere: 'À compléter',
-                    startYear: new Date().getFullYear().toString(),
-                    promotionYear: new Date().getFullYear().toString(),
-                    program: 'dut'
+                    filiere: emailType === 'professor' ? 'prof' : 'À compléter',
+                    startYear: academicYear.toString(),
+                    promotionYear: academicYear.toString(),
+                    program: 'dut',
+                    ...(emailType === 'professor'
+                        ? { role: 'prof', dutPromotionYear: academicYear.toString() }
+                        : {})
                 });
             } else {
                 const nextProfile = profileSnap.val();

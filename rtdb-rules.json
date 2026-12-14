@@ -8,7 +8,7 @@
       ".read": "auth != null",
       "$uid": {
         ".read": "auth != null",
-        ".write": "auth != null && ((root.child('users').child(auth.uid).child('role').val() == 'admin' && data.exists() && newData.child('role').val() == data.child('role').val()) || (auth.uid == $uid && ((!data.exists() && (newData.child('role').val() == null || newData.child('role').val() == 'student')) || (data.exists() && newData.child('role').val() == data.child('role').val() && newData.child('isAdmin').val() == data.child('isAdmin').val() && newData.child('verified').val() == data.child('verified').val() && newData.child('verifiedEmail').val() == data.child('verifiedEmail').val() && newData.child('subscription').val() == data.child('subscription').val()))))",
+        ".write": "auth != null && ((root.child('users').child(auth.uid).child('role').val() == 'admin' && data.exists() && newData.child('role').val() == data.child('role').val()) || (auth.uid == $uid && ((!data.exists() && (newData.child('role').val() == null || newData.child('role').val() == 'student' || (newData.child('role').val() == 'prof' && auth.token.email == newData.child('email').val() && auth.token.email.matches('^[^0-9]*([0-9][^0-9]*){0,2}@uae\\\\.ac\\\\.ma$')))) || (data.exists() && newData.child('role').val() == data.child('role').val() && newData.child('isAdmin').val() == data.child('isAdmin').val() && newData.child('verified').val() == data.child('verified').val() && newData.child('verifiedEmail').val() == data.child('verifiedEmail').val() && newData.child('subscription').val() == data.child('subscription').val()))))",
         ".validate": "newData.hasChildren(['email']) || !newData.exists()"
       }
     },
