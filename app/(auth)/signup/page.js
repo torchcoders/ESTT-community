@@ -18,15 +18,16 @@ import {
 } from '@/components/ui/select';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Loader2, UserPlus, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Loader2, UserPlus, AlertCircle, CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Checkbox } from '@/components/ui/checkbox';
 import { getProgramForFiliere } from '@/lib/academicProgression';
+import { classifyAcademicEmail, getAcademicEmailError, getAcademicEmailValidationError, isValidAcademicEmail } from '@/lib/academicEmail';
 
 
 export default function SignupPage() {
     const searchParams = useSearchParams();
-    const { showSuccess } = useDialog();
+    const { showSuccess, showConfirm } = useDialog();
 
     const { signUp, sendVerification } = useAuth();
     const [formData, setFormData] = useState({
@@ -38,6 +39,10 @@ export default function SignupPage() {
         startYear: ''
     });
     const [acceptedTerms, setAcceptedTerms] = useState(false);
+    const [isProfessor, setIsProfessor] = useState(false);
+    const [showPassword, setShowPassword] = useState(false);
+    const [touchedFields, setTouchedFields] = useState({});
+    const [showLoginPrompt, setShowLoginPrompt] = useState(false);
     const [message, setMessage] = useState('');
 
     const [loading, setLoading] = useState(false);
@@ -47,7 +52,7 @@ export default function SignupPage() {
         if (emailParam) {
             setFormData(prev => ({
                 ...prev,
-                email: decodeURIComponent(emailParam)
+                email: emailParam
             }));
         }
     }, [searchParams]);
@@ -56,10 +61,35 @@ export default function SignupPage() {
     const now = new Date();
     const maxYear = (now.getMonth() + 1 >= 9) ? now.getFullYear() : now.getFullYear() - 1;
     const years = Array.from({ length: Math.max(1, maxYear - 2023) }, (_, i) => (maxYear - i).toString());
-
-    const validateEmail = (email) => {
-        return email.toLowerCase().endsWith('@etu.uae.ac.ma');
+    const signupEmailType = classifyAcademicEmail(formData.email);
+    const firstNameIsValid = formData.firstName.trim().length > 0;
+    const lastNameIsValid = formData.lastName.trim().length > 0;
+    const signupEmailIsValid = isValidAcademicEmail(formData.email) &&
+        isProfessor === (signupEmailType === 'professor');
+    const passwordIsValid = formData.password.length >= 6;
+    const emailValidationError = getAcademicEmailValidationError(formData.email) ||
+        (isValidAcademicEmail(formData.email) && !signupEmailIsValid
+            ? (isProfessor
+                ? 'Les professeurs doivent utiliser une adresse @uae.ac.ma sans plus de deux chiffres dans le nom.'
+                : 'Cochez « Êtes-vous professeur ? » pour continuer avec cette adresse.')
+            : '');
+    const passwordValidationError = passwordIsValid
+        ? ''
+        : (formData.password.length === 0
+            ? 'Le mot de passe est obligatoire.'
+            : 'Le mot de passe doit contenir au moins 6 caractères.');
+    const isSignupFormValid = firstNameIsValid &&
+        lastNameIsValid &&
+        signupEmailIsValid &&
+        passwordIsValid &&
+        (isProfessor || (Boolean(formData.filiere) && Boolean(formData.startYear))) &&
+        acceptedTerms;
+    const markFieldTouched = (field) => {
+        setTouchedFields((previous) => ({ ...previous, [field]: true }));
     };
+    useEffect(() => {
+        setIsProfessor(classifyAcademicEmail(formData.email) === 'professor');
+    }, [formData.email]);
 
     const handleChange = (name, value) => {
         setFormData(prev => ({
@@ -77,36 +107,30 @@ export default function SignupPage() {
         }
 
         setMessage('');
+        setShowLoginPrompt(false);
 
 
-        const email = formData.email;
-        let isAllowed = false;
-
-        // 1. Check if academic email
-        if (validateEmail(email)) {
-            isAllowed = true;
-        }
-        // 2. Check if Gmail and in exceptions
-        else if (email.toLowerCase().endsWith('@gmail.com')) {
-            try {
-                const { db } = await import('@/lib/firebase');
-                const { ref, get } = await import('firebase/database');
-                const snapshot = await get(ref(db, 'emailExceptions'));
-
-                if (snapshot.exists()) {
-                    const exceptions = snapshot.val();
-                    const allowedEmails = Object.values(exceptions);
-                    if (allowedEmails.includes(email.trim())) {
-                        isAllowed = true;
-                    }
-                }
-            } catch (err) {
-                console.error("Error checking email exceptions:", err);
-            }
+        const email = formData.email.trim().toLowerCase();
+        const emailType = classifyAcademicEmail(email);
+        if (emailType === 'student-alias') {
+            setMessage(getAcademicEmailError(email));
+            return;
         }
 
-        if (!isAllowed) {
-            setMessage('Veuillez utiliser votre adresse académique @etu.uae.ac.ma.');
+        if (emailType === 'professor' && !isProfessor) {
+            setMessage('Cochez « Êtes-vous professeur ? » pour continuer avec cette adresse.');
+            return;
+        }
+
+        if (isProfessor && emailType !== 'professor') {
+            setMessage(emailType === 'invalid-professor'
+                ? getAcademicEmailError(email)
+                : 'Les professeurs doivent utiliser une adresse @uae.ac.ma valide.');
+            return;
+        }
+
+        if (emailType !== 'student' && emailType !== 'professor') {
+            setMessage(getAcademicEmailError(email));
             return;
         }
 
@@ -115,27 +139,43 @@ export default function SignupPage() {
             return;
         }
 
+        if (isProfessor) {
+            const confirmed = await showConfirm(
+                'Le site est actuellement optimisé pour les étudiants. Nous travaillons encore sur une mise à jour importante pour intégrer les fonctionnalités destinées aux professeurs. Pour le moment, votre compte sera traité comme un compte étudiant.',
+                {
+                    type: 'info',
+                    title: 'Compte professeur',
+                    confirmLabel: 'Continuer',
+                    cancelLabel: 'Annuler'
+                }
+            );
+            if (!confirmed) return;
+        }
+
         setLoading(true);
 
         try {
             // Create user in Auth
-            const userCred = await signUp(formData.email, formData.password);
+            const userCred = await signUp(email, formData.password);
             const user = userCred.user;
 
             // Save user profile in Realtime DB
             const { db } = await import('@/lib/firebase');
             const { ref, set } = await import('firebase/database');
 
-            const program = getProgramForFiliere(formData.filiere);
+            const filiere = isProfessor ? 'prof' : formData.filiere;
+            const startYear = isProfessor ? maxYear.toString() : formData.startYear;
+            const program = isProfessor ? 'dut' : getProgramForFiliere(filiere);
             await set(ref(db, `users/${user.uid}`), {
-                email: formData.email.toLowerCase(),
+                email,
                 firstName: formData.firstName,
                 lastName: formData.lastName,
-                filiere: formData.filiere,
-                startYear: formData.startYear,
-                promotionYear: formData.startYear,
+                filiere,
+                startYear,
+                promotionYear: startYear,
                 program,
-                ...(program === 'dut' ? { dutPromotionYear: formData.startYear } : {}),
+                ...(program === 'dut' ? { dutPromotionYear: startYear } : {}),
+                ...(isProfessor ? { role: 'prof' } : {}),
                 createdAt: Date.now()
             });
 
@@ -151,7 +191,7 @@ export default function SignupPage() {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        to: formData.email,
+                        to: email,
                         subject: 'Bienvenue sur ESTT Community !',
                         html: html
                     })
@@ -163,7 +203,7 @@ export default function SignupPage() {
             // Check for a pending QR reward claim
             try {
                 const { get, update: dbUpdate } = await import('firebase/database');
-                const encodedEmail = formData.email.toLowerCase().replace(/\./g, ',');
+                const encodedEmail = email.replace(/\./g, ',');
                 const claimSnap = await get(ref(db, `qrClaims/${encodedEmail}`));
 
                 if (claimSnap.exists()) {
@@ -210,7 +250,12 @@ export default function SignupPage() {
             setMessage('Compte créé ! Un email de vérification a été envoyé à votre adresse académique. Veuillez vérifier votre boîte de réception avant de vous connecter.');
         } catch (error) {
             console.error(error);
-            setMessage(error.message || 'Erreur lors de la création du compte.');
+            if (['auth/email-already-in-use', 'auth/credential-already-in-use'].includes(error.code)) {
+                setMessage('Cette adresse e-mail est déjà associée à un compte. Connectez-vous ou réinitialisez votre mot de passe si nécessaire.');
+                setShowLoginPrompt(true);
+            } else {
+                setMessage(error.message || 'Erreur lors de la création du compte.');
+            }
         } finally {
             setLoading(false);
         }
@@ -236,7 +281,20 @@ export default function SignupPage() {
                     {message && (
                         <Alert variant={isSuccess ? "default" : "destructive"} className={cn("mb-6", isSuccess ? "border-green-500 bg-green-50 text-green-700" : "")}>
                             {isSuccess ? <CheckCircle2 className="h-4 w-4 text-green-600" /> : <AlertCircle className="h-4 w-4" />}
-                            <AlertDescription className="font-medium">{message}</AlertDescription>
+                            <AlertDescription className="font-medium">
+                                {message}
+                                {showLoginPrompt && (
+                                    <>
+                                        {' '}
+                                        <Link
+                                            href={`/login?email=${encodeURIComponent(formData.email.trim())}`}
+                                            className="font-semibold underline underline-offset-2"
+                                        >
+                                            Se connecter
+                                        </Link>
+                                    </>
+                                )}
+                            </AlertDescription>
                         </Alert>
                     )}
 
@@ -268,9 +326,15 @@ export default function SignupPage() {
                                         placeholder="Ahmed"
                                         value={formData.firstName}
                                         onChange={(e) => handleChange('firstName', e.target.value)}
+                                        onBlur={() => markFieldTouched('firstName')}
                                         required
                                         disabled={loading}
+                                        aria-invalid={Boolean(touchedFields.firstName && !firstNameIsValid)}
+                                        className={firstNameIsValid ? 'border-green-500 focus-visible:ring-green-500' : (touchedFields.firstName ? 'border-red-500 focus-visible:ring-red-500' : '')}
                                     />
+                                    {touchedFields.firstName && !firstNameIsValid && (
+                                        <p className="text-sm text-red-600" role="alert">Le prénom est obligatoire.</p>
+                                    )}
                                 </div>
                                 <div className="space-y-2">
                                     <Label htmlFor="lastName">Nom</Label>
@@ -279,9 +343,15 @@ export default function SignupPage() {
                                         placeholder="Alami"
                                         value={formData.lastName}
                                         onChange={(e) => handleChange('lastName', e.target.value)}
+                                        onBlur={() => markFieldTouched('lastName')}
                                         required
                                         disabled={loading}
+                                        aria-invalid={Boolean(touchedFields.lastName && !lastNameIsValid)}
+                                        className={lastNameIsValid ? 'border-green-500 focus-visible:ring-green-500' : (touchedFields.lastName ? 'border-red-500 focus-visible:ring-red-500' : '')}
                                     />
+                                    {touchedFields.lastName && !lastNameIsValid && (
+                                        <p className="text-sm text-red-600" role="alert">Le nom est obligatoire.</p>
+                                    )}
                                 </div>
                             </div>
 
@@ -292,41 +362,93 @@ export default function SignupPage() {
                                     type="email"
                                     placeholder="prenom.nom@etu.uae.ac.ma"
                                     value={formData.email}
-                                    onChange={(e) => handleChange('email', e.target.value)}
+                                    onChange={(e) => {
+                                        handleChange('email', e.target.value);
+                                        setMessage('');
+                                        setShowLoginPrompt(false);
+                                    }}
+                                    onBlur={() => markFieldTouched('email')}
                                     required
                                     disabled={loading}
+                                    aria-invalid={Boolean(touchedFields.email && !signupEmailIsValid)}
+                                    className={signupEmailIsValid ? 'border-green-500 focus-visible:ring-green-500' : (touchedFields.email ? 'border-red-500 focus-visible:ring-red-500' : '')}
                                 />
+                                {touchedFields.email && emailValidationError && (
+                                    <p className="text-sm text-red-600" role="alert">{emailValidationError}</p>
+                                )}
                                 <p className="text-[10px] text-muted-foreground">
-                                    Requis pour vérifier votre appartenance à l&apos;UAE
+                                    {isProfessor
+                                        ? 'Utilisez votre adresse professeur @uae.ac.ma.'
+                                        : 'Utilisez votre adresse étudiante @etu.uae.ac.ma.'}
                                 </p>
                             </div>
 
+                            {signupEmailType !== 'student' && (
+                                <div className="flex items-center space-x-2">
+                                    <Checkbox
+                                        id="professor"
+                                        checked={isProfessor}
+                                        onCheckedChange={setIsProfessor}
+                                        disabled={loading}
+                                    />
+                                    <Label htmlFor="professor" className="text-sm font-normal">
+                                        Êtes-vous professeur ?
+                                    </Label>
+                                </div>
+                            )}
+
                             <div className="space-y-2">
                                 <Label htmlFor="password">Mot de passe</Label>
-                                <Input
-                                    id="password"
-                                    type="password"
-                                    placeholder="Au moins 6 caractères"
-                                    value={formData.password}
-                                    onChange={(e) => handleChange('password', e.target.value)}
-                                    required
-                                    disabled={loading}
-                                />
+                                <div className="relative">
+                                    <Input
+                                        id="password"
+                                        type={showPassword ? 'text' : 'password'}
+                                        placeholder="Au moins 6 caractères"
+                                        value={formData.password}
+                                        onChange={(e) => handleChange('password', e.target.value)}
+                                        onBlur={() => markFieldTouched('password')}
+                                        required
+                                        disabled={loading}
+                                        aria-invalid={Boolean(touchedFields.password && !passwordIsValid)}
+                                        className={`pr-10 ${passwordIsValid ? 'border-green-500 focus-visible:ring-green-500' : (touchedFields.password ? 'border-red-500 focus-visible:ring-red-500' : '')}`}
+                                    />
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon"
+                                        className="absolute right-0 top-0 h-10 w-10 text-muted-foreground hover:bg-transparent"
+                                        onClick={() => setShowPassword((visible) => !visible)}
+                                        aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                                        aria-pressed={showPassword}
+                                    >
+                                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                    </Button>
+                                </div>
+                                {touchedFields.password && passwordValidationError && (
+                                    <p className="text-sm text-red-600" role="alert">{passwordValidationError}</p>
+                                )}
                                 <p className="text-[10px] text-muted-foreground">
                                     Pas forcément le mot de passe de l’e-mail académique
                                 </p>
                             </div>
 
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            {!isProfessor && <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                                 <div className="space-y-2">
                                     <Label htmlFor="filiere">Filière</Label>
                                     <Select
                                         value={formData.filiere}
                                         onValueChange={(v) => handleChange('filiere', v)}
+                                        onOpenChange={(open) => {
+                                            if (!open) markFieldTouched('filiere');
+                                        }}
                                         required
                                         disabled={loading}
                                     >
-                                        <SelectTrigger id="filiere">
+                                        <SelectTrigger
+                                            id="filiere"
+                                            aria-invalid={Boolean(touchedFields.filiere && !formData.filiere)}
+                                            className={formData.filiere ? 'border-green-500 focus:ring-green-500' : (touchedFields.filiere ? 'border-red-500 focus:ring-red-500' : '')}
+                                        >
                                             <SelectValue placeholder="Sélectionnez..." />
                                         </SelectTrigger>
                                         <SelectContent>
@@ -335,16 +457,26 @@ export default function SignupPage() {
                                             ))}
                                         </SelectContent>
                                     </Select>
+                                    {touchedFields.filiere && !formData.filiere && (
+                                        <p className="text-sm text-red-600" role="alert">Sélectionnez une filière.</p>
+                                    )}
                                 </div>
                                 <div className="space-y-2">
                                     <Label htmlFor="startYear">Année de promotion</Label>
                                     <Select
                                         value={formData.startYear}
                                         onValueChange={(v) => handleChange('startYear', v)}
+                                        onOpenChange={(open) => {
+                                            if (!open) markFieldTouched('startYear');
+                                        }}
                                         required
                                         disabled={loading}
                                     >
-                                        <SelectTrigger id="startYear">
+                                        <SelectTrigger
+                                            id="startYear"
+                                            aria-invalid={Boolean(touchedFields.startYear && !formData.startYear)}
+                                            className={formData.startYear ? 'border-green-500 focus:ring-green-500' : (touchedFields.startYear ? 'border-red-500 focus:ring-red-500' : '')}
+                                        >
                                             <SelectValue placeholder="Sélectionnez..." />
                                         </SelectTrigger>
                                         <SelectContent>
@@ -353,8 +485,11 @@ export default function SignupPage() {
                                             ))}
                                         </SelectContent>
                                     </Select>
+                                    {touchedFields.startYear && !formData.startYear && (
+                                        <p className="text-sm text-red-600" role="alert">Sélectionnez une année de promotion.</p>
+                                    )}
                                 </div>
-                            </div>
+                            </div>}
 
                             <div className="flex items-center space-x-2 py-4">
                                 <Checkbox 
@@ -370,7 +505,7 @@ export default function SignupPage() {
                                 </Label>
                             </div>
 
-                            <Button type="submit" className="w-full h-12 text-lg font-medium shadow-sm transition-all hover:shadow-md" disabled={loading}>
+                            <Button type="submit" className="w-full h-12 text-lg font-medium shadow-sm transition-all hover:shadow-md" disabled={!isSignupFormValid || loading}>
 
                                 {loading ? (
                                     <>

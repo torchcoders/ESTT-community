@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
@@ -10,8 +10,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Loader2, GraduationCap, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Loader2, GraduationCap, AlertCircle, CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
+import { classifyAcademicEmail, getAcademicEmailError, getAcademicEmailValidationError, isValidAcademicEmail } from '@/lib/academicEmail';
 
 
 
@@ -20,13 +21,29 @@ export default function LoginPage() {
     const router = useRouter();
     const searchParams = useSearchParams();
     const { signIn, signInWithGoogle } = useAuth();
-    const { showSuccess } = useDialog();
+    const { showSuccess, showConfirm } = useDialog();
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
+    const [showPassword, setShowPassword] = useState(false);
     const [message, setMessage] = useState('');
+    const [showSignupPrompt, setShowSignupPrompt] = useState(false);
     const [loading, setLoading] = useState(false);
     const [googleLoading, setGoogleLoading] = useState(false);
     const [acceptedTerms, setAcceptedTerms] = useState(false);
+    const [touchedFields, setTouchedFields] = useState({});
+    const academicEmailIsValid = isValidAcademicEmail(email);
+    const passwordIsValid = password.length > 0;
+    const emailValidationError = getAcademicEmailValidationError(email);
+    const passwordValidationError = passwordIsValid ? '' : 'Le mot de passe est obligatoire.';
+    const isLoginFormValid = academicEmailIsValid && passwordIsValid && acceptedTerms;
+
+    useEffect(() => {
+        const emailParam = searchParams.get('email');
+        if (emailParam) setEmail(emailParam);
+    }, [searchParams]);
+    const markFieldTouched = (field) => {
+        setTouchedFields((previous) => ({ ...previous, [field]: true }));
+    };
 
     const getRedirectPath = () => {
         const redirectPath = searchParams.get('redirect');
@@ -35,10 +52,6 @@ export default function LoginPage() {
             : '/';
     };
 
-
-    const validateEmail = (email) => {
-        return email.toLowerCase().endsWith('@etu.uae.ac.ma');
-    };
 
     const checkAndApplyReward = async (currentUser) => {
         if (!currentUser) return false;
@@ -90,16 +103,32 @@ export default function LoginPage() {
 
     const handleGoogleSignIn = async () => {
         setMessage('');
+        setShowSignupPrompt(false);
         setGoogleLoading(true);
 
         try {
-            await signInWithGoogle();
+            await signInWithGoogle(async ({ emailType }) => {
+                if (emailType !== 'professor') return true;
+                return showConfirm(
+                    'Le site est actuellement optimisé pour les étudiants. Nous travaillons encore sur une mise à jour importante pour intégrer les fonctionnalités destinées aux professeurs. Pour le moment, votre compte sera traité comme un compte étudiant.',
+                    {
+                        type: 'info',
+                        title: 'Compte professeur',
+                        confirmLabel: 'Continuer',
+                        cancelLabel: 'Annuler'
+                    }
+                );
+            });
             const { auth } = await import('@/lib/firebase');
             setMessage('Connexion réussie avec Google.');
             const hasReward = await checkAndApplyReward(auth.currentUser);
             setTimeout(() => router.replace(getRedirectPath()), hasReward ? 3500 : 1000);
         } catch (error) {
             console.error(error);
+            if (error.code === 'auth/professor-signup-cancelled') {
+                setMessage('');
+                return;
+            }
             if (error.code === 'auth/user-disabled') {
                 setMessage('Votre compte a été désactivé. Contactez un administrateur.');
             } else {
@@ -111,12 +140,14 @@ export default function LoginPage() {
     };
 
     const handleForgotPassword = async () => {
+        setShowSignupPrompt(false);
         if (!email) {
             setMessage('Veuillez saisir votre adresse email pour réinitialiser votre mot de passe.');
             return;
         }
-        if (!validateEmail(email)) {
-            setMessage('Veuillez utiliser votre adresse académique @etu.uae.ac.ma.');
+        const emailType = classifyAcademicEmail(email);
+        if (emailType !== 'student' && emailType !== 'professor') {
+            setMessage(getAcademicEmailError(email));
             return;
         }
 
@@ -144,37 +175,13 @@ export default function LoginPage() {
         }
 
         setMessage('');
+        setShowSignupPrompt(false);
 
         setLoading(true); // Start loading immediately for UX
 
-        let isAllowed = false;
-
-        // 1. Check if academic email
-        if (validateEmail(email)) {
-            isAllowed = true;
-        }
-        // 2. Check if Gmail and in exceptions
-        else if (email.toLowerCase().endsWith('@gmail.com')) {
-            try {
-                const { db, ref, get } = await import('@/lib/firebase');
-                const snapshot = await get(ref(db, 'emailExceptions'));
-
-                if (snapshot.exists()) {
-                    const exceptions = snapshot.val();
-                    // Check if email exists in values (array or object)
-                    const allowedEmails = Object.values(exceptions);
-                    if (allowedEmails.includes(email.trim())) {
-                        isAllowed = true;
-                    }
-                }
-            } catch (err) {
-                console.error("Error checking email exceptions:", err);
-                // Fail safe: deny if error
-            }
-        }
-
-        if (!isAllowed) {
-            setMessage('Veuillez utiliser votre adresse académique @etu.uae.ac.ma.');
+        const emailType = classifyAcademicEmail(email);
+        if (emailType !== 'student' && emailType !== 'professor') {
+            setMessage(getAcademicEmailError(email));
             setLoading(false);
             return;
         }
@@ -191,6 +198,9 @@ export default function LoginPage() {
                 setMessage(error.message);
             } else if (error.code === 'auth/user-disabled') {
                 setMessage('Votre compte a été désactivé. Contactez un administrateur.');
+            } else if (['auth/user-not-found', 'auth/invalid-credential', 'auth/wrong-password', 'auth/invalid-login-credentials'].includes(error.code)) {
+                setMessage('Ce compte n’existe pas. Voulez-vous vous inscrire ?');
+                setShowSignupPrompt(true);
             } else {
                 setMessage('Identifiants invalides ou erreur de connexion.');
             }
@@ -217,7 +227,20 @@ export default function LoginPage() {
                         {message && (
                             <Alert variant={isSuccess ? "default" : "destructive"} className={isSuccess ? "border-green-500 bg-green-50 text-green-700" : ""}>
                                 {isSuccess ? <CheckCircle2 className="h-4 w-4" /> : <AlertCircle className="h-4 w-4" />}
-                                <AlertDescription>{message}</AlertDescription>
+                                <AlertDescription>
+                                    {message}
+                                    {showSignupPrompt && (
+                                        <>
+                                            {' '}
+                                            <Link
+                                                href={`/signup?email=${encodeURIComponent(email.trim())}`}
+                                                className="font-semibold underline underline-offset-2"
+                                            >
+                                                Créer un compte
+                                            </Link>
+                                        </>
+                                    )}
+                                </AlertDescription>
                             </Alert>
                         )}
                         <div className="space-y-2">
@@ -227,10 +250,19 @@ export default function LoginPage() {
                                 type="email"
                                 placeholder="prenom.nom@etu.uae.ac.ma"
                                 value={email}
-                                onChange={(e) => setEmail(e.target.value)}
+                                onChange={(e) => {
+                                    setEmail(e.target.value);
+                                    setMessage('');
+                                    setShowSignupPrompt(false);
+                                }}
+                                onBlur={() => markFieldTouched('email')}
                                 required
-                                className="h-11"
+                                aria-invalid={Boolean(touchedFields.email && !academicEmailIsValid)}
+                                className={`h-11 ${academicEmailIsValid ? 'border-green-500 focus-visible:ring-green-500' : (touchedFields.email ? 'border-red-500 focus-visible:ring-red-500' : '')}`}
                             />
+                            {touchedFields.email && emailValidationError && (
+                                <p className="text-sm text-red-600" role="alert">{emailValidationError}</p>
+                            )}
                         </div>
                         <div className="space-y-2">
                             <div className="flex items-center justify-between">
@@ -243,14 +275,36 @@ export default function LoginPage() {
                                     Mot de passe oublié ?
                                 </button>
                             </div>
-                            <Input
-                                id="password"
-                                type="password"
-                                value={password}
-                                onChange={(e) => setPassword(e.target.value)}
-                                required
-                                className="h-11"
-                            />
+                            <div className="relative">
+                                <Input
+                                    id="password"
+                                    type={showPassword ? 'text' : 'password'}
+                                    value={password}
+                                    onChange={(e) => {
+                                        setPassword(e.target.value);
+                                        setMessage('');
+                                        setShowSignupPrompt(false);
+                                    }}
+                                    onBlur={() => markFieldTouched('password')}
+                                    required
+                                    aria-invalid={Boolean(touchedFields.password && !passwordIsValid)}
+                                    className={`h-11 pr-10 ${passwordIsValid ? 'border-green-500 focus-visible:ring-green-500' : (touchedFields.password ? 'border-red-500 focus-visible:ring-red-500' : '')}`}
+                                />
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="absolute right-0 top-0 h-11 w-10 text-muted-foreground hover:bg-transparent"
+                                    onClick={() => setShowPassword((visible) => !visible)}
+                                    aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                                    aria-pressed={showPassword}
+                                >
+                                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                </Button>
+                            </div>
+                            {touchedFields.password && passwordValidationError && (
+                                <p className="text-sm text-red-600" role="alert">{passwordValidationError}</p>
+                            )}
                             <p className="text-[10px] text-muted-foreground">
                                 Pas forcément le mot de passe de l’e-mail académique
                             </p>
@@ -270,7 +324,7 @@ export default function LoginPage() {
                             </Label>
                         </div>
 
-                        <Button type="submit" className="w-full h-11 text-base font-medium" disabled={loading || googleLoading}>
+                        <Button type="submit" className="w-full h-11 text-base font-medium" disabled={!isLoginFormValid || loading || googleLoading}>
 
                             {loading ? (
                                 <>
@@ -325,7 +379,7 @@ export default function LoginPage() {
                             Google
                         </Button>
                         <p className="text-[11px] text-center text-muted-foreground bg-muted/30 p-2 rounded-lg border border-muted-foreground/10 italic">
-                            Note : Seuls les e-mails académiques (@etu.uae.ac.ma) sont autorisés pour l&apos;authentification Google.
+                            Note : Les étudiants utilisent @etu.uae.ac.ma et les professeurs @uae.ac.ma pour l&apos;authentification Google.
                         </p>
                     </div>
                 </CardContent>
