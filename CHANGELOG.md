@@ -1,3 +1,11 @@
+# [1.48.0](https://github.com/torchcoders/ESTT-community/compare/v1.47.0...v1.48.0) (2026-12-17)
+
+
+### Features
+
+* **auth:** improve academic account onboarding ([96c1712](https://github.com/torchcoders/ESTT-community/commit/96c171216a3dec520e57f8b16f18445600d116c2))
+* **auth:** improve academic account onboarding Merge PR [#69](https://github.com/torchcoders/ESTT-community/issues/69) ([9ec10fb](https://github.com/torchcoders/ESTT-community/commit/9ec10fbd7d4bbc08ec7695509355abe244c1db0b))
+
 # [1.47.0](https://github.com/torchcoders/ESTT-community/compare/v1.46.1...v1.47.0) (2026-12-12)
 
 
